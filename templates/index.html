@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Serverless File System</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 700px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.5;
+    }
+    .card {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    button {
+      padding: 0.5rem 0.9rem;
+      cursor: pointer;
+    }
+    code {
+      background: #f4f4f4;
+      padding: 0.2rem 0.4rem;
+      border-radius: 4px;
+    }
+    #message {
+      margin-top: 0.75rem;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>Serverless File Upload & Download</h1>
+  <p>Upload a file to S3 and generate a pre-signed download URL.</p>
+
+  <div class="card">
+    <h2>Login (JWT)</h2>
+    <input id="username" placeholder="Username (demo)" />
+    <input id="password" placeholder="Password (demo123)" type="password" />
+    <button id="loginBtn">Login</button>
+    <p id="authMessage"></p>
+  </div>
+
+  <div class="card">
+    <h2>Upload</h2>
+    <form id="uploadForm" enctype="multipart/form-data">
+      <input type="file" name="file" required />
+      <button type="submit">Upload File</button>
+    </form>
+    <div id="message"></div>
+  </div>
+
+  <div class="card">
+    <h2>Get Download Link</h2>
+    <input id="filename" placeholder="Enter filename, e.g. test.jpg" />
+    <button id="getLinkBtn">Generate Link</button>
+    <p id="downloadResult"></p>
+  </div>
+
+  <p>
+    API health: <code>GET /health</code><br />
+    Upload URL API: <code>POST /upload-url</code><br />
+    Download API: <code>GET /download/&lt;filename&gt;</code>
+  </p>
+
+  <script>
+    let accessToken = "";
+    const usernameInput = document.getElementById("username");
+    const passwordInput = document.getElementById("password");
+    const loginBtn = document.getElementById("loginBtn");
+    const authMessage = document.getElementById("authMessage");
+    const uploadForm = document.getElementById("uploadForm");
+    const message = document.getElementById("message");
+    const filenameInput = document.getElementById("filename");
+    const getLinkBtn = document.getElementById("getLinkBtn");
+    const downloadResult = document.getElementById("downloadResult");
+
+    loginBtn.addEventListener("click", async () => {
+      const username = usernameInput.value.trim();
+      const password = passwordInput.value;
+      if (!username || !password) {
+        authMessage.textContent = "Enter username and password.";
+        return;
+      }
+
+      authMessage.textContent = "Logging in...";
+      try {
+        const res = await fetch("/auth/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.access_token) {
+          authMessage.textContent = JSON.stringify(data, null, 2);
+          return;
+        }
+
+        accessToken = data.access_token;
+        authMessage.textContent = `Logged in as ${data.user_id}.`;
+      } catch (err) {
+        authMessage.textContent = `Login failed: ${err.message}`;
+      }
+    });
+
+    uploadForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!accessToken) {
+        message.textContent = "Please login first.";
+        return;
+      }
+      message.textContent = "Requesting upload URL...";
+      const fileInput = uploadForm.querySelector('input[name="file"]');
+      const file = fileInput.files[0];
+
+      if (!file) {
+        message.textContent = "Please select a file.";
+        return;
+      }
+
+      try {
+        const presignRes = await fetch("/upload-url", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            filename: file.name,
+            content_type: file.type || "application/octet-stream",
+          }),
+        });
+
+        const presignData = await presignRes.json();
+        if (!presignRes.ok || !presignData.upload_url) {
+          message.textContent = JSON.stringify(presignData, null, 2);
+          return;
+        }
+
+        message.textContent = "Uploading file directly to S3...";
+        const putRes = await fetch(presignData.upload_url, {
+          method: "PUT",
+          headers: {
+            "Content-Type":
+              presignData.required_headers?.["Content-Type"] ||
+              file.type ||
+              "application/octet-stream",
+          },
+          body: file,
+        });
+
+        if (!putRes.ok) {
+          message.textContent = `Direct upload failed with status ${putRes.status}. Check CORS and bucket permissions.`;
+          return;
+        }
+
+        message.textContent = `Upload successful.\nFilename: ${presignData.filename}\nNow generate a download link below.`;
+        filenameInput.value = presignData.filename;
+      } catch (err) {
+        message.textContent = `Upload failed: ${err.message}`;
+      }
+    });
+
+    getLinkBtn.addEventListener("click", async () => {
+      const filename = filenameInput.value.trim();
+      if (!filename) {
+        downloadResult.textContent = "Please enter a filename.";
+        return;
+      }
+      if (!accessToken) {
+        downloadResult.textContent = "Please login first.";
+        return;
+      }
+
+      downloadResult.textContent = "Generating link...";
+      try {
+        const res = await fetch(`/download/${encodeURIComponent(filename)}`, {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+        const data = await res.json();
+        if (data.download_url) {
+          downloadResult.innerHTML = `<a href="${data.download_url}" target="_blank" rel="noopener noreferrer">Open Download Link</a>`;
+        } else {
+          downloadResult.textContent = JSON.stringify(data, null, 2);
+        }
+      } catch (err) {
+        downloadResult.textContent = `Request failed: ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>

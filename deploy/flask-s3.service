@@ -1,0 +1,18 @@
+[Unit]
+Description=Flask S3 File Service
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/serverless-file-system
+Environment="S3_BUCKET_NAME=my-file-storage-app-123"
+Environment="AWS_REGION=ap-south-1"
+Environment="MAX_CONTENT_LENGTH=16777216"
+Environment="ALLOWED_EXTENSIONS=png,jpg,jpeg,pdf"
+Environment="PRESIGNED_URL_EXPIRY=3600"
+ExecStart=/usr/bin/python3 /home/ubuntu/serverless-file-system/app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
